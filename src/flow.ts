@@ -652,6 +652,10 @@ async function pickAspectRatio(page: Page, aspect: string): Promise<void> {
       if (await choice.isVisible().catch(() => false)) {
         await choice.click({ timeout: 5000 });
         await pause(page, 500);
+        // Selecting a ratio from the nested menu can close the parent Settings popover in Flow's Angular Material UI.
+        // Reopen Settings immediately so subsequent steps (pickModel, variants, credit readout) still find their controls.
+        const settingsStillOpen = await page.getByRole("radio", { name: "Image", exact: true }).isVisible().catch(() => false);
+        if (!settingsStillOpen) await openSettings(page);
         return;
       }
     }
@@ -687,11 +691,15 @@ async function applySettings(page: Page, job: Job): Promise<number> {
     }
   }
   await pause(page, 600);
-  const costText = await page
+  const costLink = page
     .getByRole("link", { name: /^\d[\d,]*\s+credits?$/ })
     .or(page.getByRole("link", { name: /credits?$/ }))
-    .first()
-    .innerText();
+    .first();
+  if (!(await costLink.isVisible().catch(() => false))) {
+    await openSettings(page);
+    await pause(page, 400);
+  }
+  const costText = await costLink.innerText();
   const cost = Number(costText.match(/\d+/)?.[0] ?? NaN);
   await page.keyboard.press("Escape");
   await pause(page, 400);
