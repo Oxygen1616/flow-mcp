@@ -621,6 +621,39 @@ async function pickModel(page: Page, model: string): Promise<void> {
   await pause(page, 700);
 }
 
+async function pickAspectRatio(page: Page, aspect: string): Promise<void> {
+  const re = aspectPattern(aspect);
+  // Dec 2026 Flow UI moved aspect ratio in the composer Settings popover into a dropdown button
+  // ("Aspect ratio: 16:9", text "16:9 arrow_drop_down") instead of inline radio buttons.
+  const dropdown = page
+    .getByRole("button", { name: /^Aspect ratio/i })
+    .or(page.getByRole("combobox", { name: /aspect|ratio/i }))
+    .first();
+  if (await dropdown.isVisible().catch(() => false)) {
+    const aria = (await dropdown.getAttribute("aria-label").catch(() => "")) ?? "";
+    const text = (await dropdown.innerText().catch(() => "")) ?? "";
+    if (re.test(`${aria} ${text}`)) return;
+    await dropdown.click({ timeout: 5000 });
+    await pause(page, 500);
+    const items = page
+      .getByRole("menuitem")
+      .or(page.getByRole("menuitemradio"))
+      .or(page.getByRole("option"))
+      .or(page.locator(".cdk-overlay-pane [role=radio], .cdk-overlay-pane button"));
+    await items.first().waitFor({ state: "visible", timeout: 4000 }).catch(() => {});
+    const choice = items.filter({ hasText: re }).first();
+    if (await choice.isVisible().catch(() => false)) {
+      await choice.click({ timeout: 5000 });
+      await pause(page, 500);
+      return;
+    }
+    await page.keyboard.press("Escape").catch(() => {});
+    await pause(page, 300);
+    throw new Error(`Flow has no "${aspect}" option in the Aspect ratio dropdown for the current mode/model.`);
+  }
+  await pickRadio(page, aspect);
+}
+
 // Applies the scene settings and returns the credit cost Flow quotes for them.
 async function applySettings(page: Page, job: Job): Promise<number> {
   const s = job.params;
@@ -628,7 +661,7 @@ async function applySettings(page: Page, job: Job): Promise<number> {
   await openSettings(page);
   await pickRadio(page, s.type === "image" ? "Image" : "Video");
   if (s.type === "video") await pickRadio(page, framesMode ? "Frames" : "Ingredients");
-  if (s.aspect_ratio) await pickRadio(page, s.aspect_ratio);
+  if (s.aspect_ratio) await pickAspectRatio(page, s.aspect_ratio);
   const model = s.type === "image" && LEGACY_IMAGE_MODEL.test(s.model ?? "") ? LATEST_IMAGE_MODEL : s.model;
   if (model) await pickModel(page, model);
   if (s.type === "video" && s.resolution) await pickRadio(page, new RegExp(`^${s.resolution}`));
@@ -646,7 +679,11 @@ async function applySettings(page: Page, job: Job): Promise<number> {
     }
   }
   await pause(page, 600);
-  const costText = await page.getByRole("link", { name: /credits?$/ }).innerText();
+  const costText = await page
+    .getByRole("link", { name: /^\d[\d,]*\s+credits?$/ })
+    .or(page.getByRole("link", { name: /credits?$/ }))
+    .first()
+    .innerText();
   const cost = Number(costText.match(/\d+/)?.[0] ?? NaN);
   await page.keyboard.press("Escape");
   await pause(page, 400);
@@ -2574,7 +2611,7 @@ export async function runAgentBatch(job: Job): Promise<string[]> {
     if (s.aspect_ratio) {
       try {
         await openSettings(page);
-        await pickRadio(page, s.aspect_ratio);
+        await pickAspectRatio(page, s.aspect_ratio);
         await dismissOverlays(page);
       } catch {}
     }
