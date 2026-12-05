@@ -622,9 +622,12 @@ async function pickModel(page: Page, model: string): Promise<void> {
 }
 
 async function pickAspectRatio(page: Page, aspect: string): Promise<void> {
-  const re = aspectPattern(aspect);
+  const [w, h] = aspect.split(":").map((x) => x.trim());
+  const exactRatioRe = new RegExp(`(^|[^0-9])${w}\\s*[:_x×]\\s*${h}([^0-9]|$)`, "i");
+  const looseRe = aspectPattern(aspect);
   // Dec 2026 Flow UI moved aspect ratio in the composer Settings popover into a dropdown button
-  // ("Aspect ratio: 16:9", text "16:9 arrow_drop_down") instead of inline radio buttons.
+  // ("Aspect ratio: 3:4", text "3:4 arrow_drop_down") that opens a role="menu" of role="menuitemradio" buttons
+  // (e.g. "16:9 Widescreen", "9:16 Stories", "3:4 Portrait", "1:1 Profile").
   const dropdown = page
     .getByRole("button", { name: /^Aspect ratio/i })
     .or(page.getByRole("combobox", { name: /aspect|ratio/i }))
@@ -632,20 +635,25 @@ async function pickAspectRatio(page: Page, aspect: string): Promise<void> {
   if (await dropdown.isVisible().catch(() => false)) {
     const aria = (await dropdown.getAttribute("aria-label").catch(() => "")) ?? "";
     const text = (await dropdown.innerText().catch(() => "")) ?? "";
-    if (re.test(`${aria} ${text}`)) return;
+    if (exactRatioRe.test(`${aria} ${text}`)) return;
     await dropdown.click({ timeout: 5000 });
-    await pause(page, 500);
-    const items = page
-      .getByRole("menuitem")
-      .or(page.getByRole("menuitemradio"))
-      .or(page.getByRole("option"))
-      .or(page.locator(".cdk-overlay-pane [role=radio], .cdk-overlay-pane button"));
-    await items.first().waitFor({ state: "visible", timeout: 4000 }).catch(() => {});
-    const choice = items.filter({ hasText: re }).first();
-    if (await choice.isVisible().catch(() => false)) {
-      await choice.click({ timeout: 5000 });
-      await pause(page, 500);
-      return;
+    const menu = page.getByRole("menu").last();
+    await menu.waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+    await pause(page, 400);
+    const scope = (await menu.isVisible().catch(() => false)) ? menu : page;
+    const candidates = [
+      scope.getByRole("menuitemradio", { name: exactRatioRe }).first(),
+      scope.getByRole("menuitem", { name: exactRatioRe }).first(),
+      scope.getByRole("option", { name: exactRatioRe }).first(),
+      scope.getByRole("menuitemradio", { name: looseRe }).first(),
+      scope.getByRole("menuitem", { name: looseRe }).first(),
+    ];
+    for (const choice of candidates) {
+      if (await choice.isVisible().catch(() => false)) {
+        await choice.click({ timeout: 5000 });
+        await pause(page, 500);
+        return;
+      }
     }
     await page.keyboard.press("Escape").catch(() => {});
     await pause(page, 300);
